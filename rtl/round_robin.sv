@@ -6,7 +6,7 @@
 // rotating priority starting from bit 0 after reset.
 //
 // Priority advances on the rising edge of i_clk when i_en is high and at
-// least one request is granted (|o_gnt). Keeping i_en low holds the current
+// least one request is present (|i_req). Keeping i_en low holds the current
 // priority order without gating o_gnt, allowing i_en to connect directly to
 // a downstream ready signal without forming a combinational loop.
 
@@ -58,7 +58,7 @@ module round_robin #(
 
     // Next priority starts strictly above the granted bit; wraps to '0 when MSB is granted.
     assign mask_next = ~(o_gnt | (o_gnt - ONE));
-    assign update_en = i_en & (|o_gnt);
+    assign update_en = i_en & (|i_req);
 
     `DFFR(mask, mask_next, update_en, i_clk, i_rst_n)
 
