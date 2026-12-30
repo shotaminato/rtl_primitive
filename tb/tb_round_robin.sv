@@ -49,13 +49,14 @@ module tb_round_robin;
             endfunction
 
             function automatic int calc_next_prio(
+                input logic [NUM_REQ-1:0] req_vec,
                 input logic [NUM_REQ-1:0] gnt_vec,
                 input int                 prio,
                 input logic               en_val
             );
                 int next_p;
                 next_p = prio;
-                if (en_val && (|gnt_vec)) begin
+                if (en_val && (|req_vec)) begin
                     for (int i = 0; i < NUM_REQ; i++) begin
                         if (gnt_vec[i]) begin
                             next_p = (i + 1) % NUM_REQ;
@@ -110,7 +111,7 @@ module tb_round_robin;
                 clk = 1'b1;
                 #5;
                 clk = 1'b0;
-                ref_prio = calc_next_prio(exp_gnt, ref_prio, en_val);
+                ref_prio = calc_next_prio(req_vec, exp_gnt, ref_prio, en_val);
             endtask
 
             task automatic do_async_reset();
