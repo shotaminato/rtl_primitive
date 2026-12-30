@@ -10,5 +10,6 @@ sources:
   - rtl/dff.sv
   - rtl/clock_gate.sv
   - rtl/fifo.sv
+  - rtl/round_robin.sv
   - rtl/sram1p.sv
   - rtl/char_7seg.sv
