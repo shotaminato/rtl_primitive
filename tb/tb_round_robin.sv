@@ -5,6 +5,9 @@ module tb_round_robin;
     localparam logic [NUM_CASES*8-1:0] CASE_WIDTHS = {
         8'd64, 8'd32, 8'd16, 8'd8, 8'd5, 8'd4, 8'd3, 8'd2, 8'd1
     };
+    localparam logic [NUM_CASES*8-1:0] CASE_DATA_WIDTHS = {
+        8'd16, 8'd32, 8'd8, 8'd12, 8'd8, 8'd16, 8'd4, 8'd1, 8'd8
+    };
 
     logic [NUM_CASES-1:0] done;
     int                   case_errors [NUM_CASES];
@@ -13,50 +16,70 @@ module tb_round_robin;
     genvar gi;
     generate
         for (gi = 0; gi < NUM_CASES; gi = gi + 1) begin : gen_case
-            localparam int NUM_REQ = int'(CASE_WIDTHS[gi*8 +: 8]);
+            localparam int NUM_REQ    = int'(CASE_WIDTHS[gi*8 +: 8]);
+            localparam int DATA_WIDTH = int'(CASE_DATA_WIDTHS[gi*8 +: 8]);
 
-            logic               clk;
-            logic               rst_n;
-            logic               en;
-            logic [NUM_REQ-1:0] req;
-            logic [NUM_REQ-1:0] gnt;
+            logic                               clk;
+            logic                               rst_n;
+            logic                               en;
+            logic [NUM_REQ-1:0]                 valid_in;
+            logic [NUM_REQ-1:0][DATA_WIDTH-1:0] data_in;
+            logic [NUM_REQ-1:0]                 valid_out;
+            logic [DATA_WIDTH-1:0]              data_out;
 
             round_robin #(
-                .NUM_REQ(NUM_REQ)
+                .NUM_REQ   (NUM_REQ   ),
+                .DATA_WIDTH(DATA_WIDTH)
             ) dut (
-                .i_clk  (clk  ),
-                .i_rst_n(rst_n),
-                .i_en   (en   ),
-                .i_req  (req  ),
-                .o_gnt  (gnt  )
+                .i_clk  (clk      ),
+                .i_rst_n(rst_n    ),
+                .i_en   (en       ),
+                .i_valid(valid_in ),
+                .i_data (data_in  ),
+                .o_valid(valid_out),
+                .o_data (data_out )
             );
 
             int ref_prio;
             int errors;
 
-            function automatic logic [NUM_REQ-1:0] calc_expected_gnt(
-                input logic [NUM_REQ-1:0] req_vec,
+            function automatic logic [NUM_REQ-1:0] calc_expected_valid(
+                input logic [NUM_REQ-1:0] v_vec,
                 input int                 prio
             );
                 logic [NUM_REQ-1:0] exp;
                 exp = '0;
                 for (int offset = 0; offset < NUM_REQ; offset++) begin
-                    if ((exp == '0) && req_vec[(prio + offset) % NUM_REQ]) begin
+                    if ((exp == '0) && v_vec[(prio + offset) % NUM_REQ]) begin
                         exp[(prio + offset) % NUM_REQ] = 1'b1;
                     end
                 end
                 return exp;
             endfunction
 
+            function automatic logic [DATA_WIDTH-1:0] calc_expected_data(
+                input logic [NUM_REQ-1:0]                 exp_valid,
+                input logic [NUM_REQ-1:0][DATA_WIDTH-1:0] d_vec
+            );
+                logic [DATA_WIDTH-1:0] exp;
+                exp = '0;
+                for (int i = 0; i < NUM_REQ; i++) begin
+                    if (exp_valid[i]) begin
+                        exp = d_vec[i];
+                    end
+                end
+                return exp;
+            endfunction
+
             function automatic int calc_next_prio(
-                input logic [NUM_REQ-1:0] req_vec,
+                input logic [NUM_REQ-1:0] v_vec,
                 input logic [NUM_REQ-1:0] gnt_vec,
                 input int                 prio,
                 input logic               en_val
             );
                 int next_p;
                 next_p = prio;
-                if (en_val && (|req_vec)) begin
+                if (en_val && (|v_vec)) begin
                     for (int i = 0; i < NUM_REQ; i++) begin
                         if (gnt_vec[i]) begin
                             next_p = (i + 1) % NUM_REQ;
@@ -66,52 +89,67 @@ module tb_round_robin;
                 return next_p;
             endfunction
 
+            task automatic init_distinct_data(
+                input logic [DATA_WIDTH-1:0] seed
+            );
+                for (int i = 0; i < NUM_REQ; i++) begin
+                    data_in[i] = seed ^ DATA_WIDTH'(i * 3 + 1);
+                end
+            endtask
+
             task automatic check_comb(
-                input logic [NUM_REQ-1:0] req_vec,
+                input logic [NUM_REQ-1:0] v_vec,
                 input logic               en_val,
                 input string              label
             );
-                logic [NUM_REQ-1:0] exp_gnt;
-                req = req_vec;
-                en  = en_val;
+                logic [NUM_REQ-1:0]    exp_valid;
+                logic [DATA_WIDTH-1:0] exp_data;
+                valid_in = v_vec;
+                en       = en_val;
                 #1;
-                exp_gnt = calc_expected_gnt(req_vec, ref_prio);
+                exp_valid = calc_expected_valid(v_vec, ref_prio);
+                exp_data  = calc_expected_data(exp_valid, data_in);
 
-                if ((gnt & ~req_vec) != '0) begin
-                    $display("[FAIL][NUM_REQ=%0d][%s] granted inactive requester: req=%b gnt=%b",
-                             NUM_REQ, label, req_vec, gnt);
+                if ((valid_out & ~v_vec) != '0) begin
+                    $display("[FAIL][NUM_REQ=%0d][DW=%0d][%s] granted inactive requester: i_valid=%b o_valid=%b",
+                             NUM_REQ, DATA_WIDTH, label, v_vec, valid_out);
                     errors++;
                 end
-                if ((req_vec != '0) && (gnt == '0)) begin
-                    $display("[FAIL][NUM_REQ=%0d][%s] failed to grant active requester: req=%b gnt=%b",
-                             NUM_REQ, label, req_vec, gnt);
+                if ((v_vec != '0) && (valid_out == '0)) begin
+                    $display("[FAIL][NUM_REQ=%0d][DW=%0d][%s] failed to grant active requester: i_valid=%b o_valid=%b",
+                             NUM_REQ, DATA_WIDTH, label, v_vec, valid_out);
                     errors++;
                 end
-                if ((gnt & (gnt - NUM_REQ'(1'b1))) != '0) begin
-                    $display("[FAIL][NUM_REQ=%0d][%s] grant not one-hot: req=%b gnt=%b",
-                             NUM_REQ, label, req_vec, gnt);
+                if ((valid_out & (valid_out - NUM_REQ'(1'b1))) != '0) begin
+                    $display("[FAIL][NUM_REQ=%0d][DW=%0d][%s] o_valid not one-hot: i_valid=%b o_valid=%b",
+                             NUM_REQ, DATA_WIDTH, label, v_vec, valid_out);
                     errors++;
                 end
-                if (gnt !== exp_gnt) begin
-                    $display("[FAIL][NUM_REQ=%0d][%s] prio=%0d req=%b en=%b expected=%b got=%b",
-                             NUM_REQ, label, ref_prio, req_vec, en_val, exp_gnt, gnt);
+                if (valid_out !== exp_valid) begin
+                    $display("[FAIL][NUM_REQ=%0d][DW=%0d][%s] prio=%0d i_valid=%b en=%b expected=%b got=%b",
+                             NUM_REQ, DATA_WIDTH, label, ref_prio, v_vec, en_val, exp_valid, valid_out);
+                    errors++;
+                end
+                if (data_out !== exp_data) begin
+                    $display("[FAIL][NUM_REQ=%0d][DW=%0d][%s] prio=%0d i_valid=%b o_valid=%b data expected=%h got=%h",
+                             NUM_REQ, DATA_WIDTH, label, ref_prio, v_vec, valid_out, exp_data, data_out);
                     errors++;
                 end
             endtask
 
             task automatic step_cycle(
-                input logic [NUM_REQ-1:0] req_vec,
+                input logic [NUM_REQ-1:0] v_vec,
                 input logic               en_val,
                 input string              label
             );
-                logic [NUM_REQ-1:0] exp_gnt;
-                check_comb(req_vec, en_val, label);
-                exp_gnt = calc_expected_gnt(req_vec, ref_prio);
+                logic [NUM_REQ-1:0] exp_valid;
+                check_comb(v_vec, en_val, label);
+                exp_valid = calc_expected_valid(v_vec, ref_prio);
                 #4;
                 clk = 1'b1;
                 #5;
                 clk = 1'b0;
-                ref_prio = calc_next_prio(req_vec, exp_gnt, ref_prio, en_val);
+                ref_prio = calc_next_prio(v_vec, exp_valid, ref_prio, en_val);
             endtask
 
             task automatic do_async_reset();
@@ -126,13 +164,14 @@ module tb_round_robin;
                 int                 grant_counts [NUM_REQ];
                 int                 num_patterns;
                 logic [63:0]        prng;
-                logic [NUM_REQ-1:0] rand_req;
+                logic [NUM_REQ-1:0] rand_valid;
                 logic               rand_en;
 
                 clk             = 1'b0;
                 rst_n           = 1'b0;
                 en              = 1'b0;
-                req             = '0;
+                valid_in        = '0;
+                data_in         = '0;
                 ref_prio        = 0;
                 errors          = 0;
                 done[gi]        = 1'b0;
@@ -140,10 +179,12 @@ module tb_round_robin;
 
                 wait (start);
 
+                init_distinct_data(DATA_WIDTH'(8'hA5));
+
                 // 1. Reset state check
                 do_async_reset();
                 check_comb('0, 1'b1, "reset_idle");
-                check_comb('1, 1'b1, "reset_all_req");
+                check_comb('1, 1'b1, "reset_all_valid");
 
                 // 2. Full contention rotation across 3 complete revolutions
                 for (int i = 0; i < NUM_REQ; i++) begin
@@ -152,7 +193,7 @@ module tb_round_robin;
                 for (int c = 0; c < 3 * NUM_REQ; c++) begin
                     step_cycle('1, 1'b1, "full_rotation");
                     for (int i = 0; i < NUM_REQ; i++) begin
-                        if (gnt[i]) begin
+                        if (valid_out[i]) begin
                             grant_counts[i]++;
                         end
                     end
@@ -172,13 +213,14 @@ module tb_round_robin;
                 step_cycle('0, 1'b0, "idle_en0");
                 step_cycle('1, 1'b1, "post_idle_check");
 
-                // 4. Stall / hold with i_en == 0 keeps grant and priority stable
+                // 4. Stall / hold with i_en == 0 keeps grant, data, and priority stable
                 for (int hold = 0; hold < 4; hold++) begin
                     step_cycle('1, 1'b0, "hold_en0");
                 end
                 step_cycle('1, 1'b1, "release_en1");
 
                 // 5. Combinational response within same cycle without clock edge
+                init_distinct_data(DATA_WIDTH'(8'h5C));
                 for (int bit_idx = 0; bit_idx < NUM_REQ; bit_idx++) begin
                     check_comb(NUM_REQ'(1'b1) << bit_idx, 1'b1, "comb_single");
                 end
@@ -187,7 +229,7 @@ module tb_round_robin;
 
                 // 6. Single-requester and wrap-around checks
                 for (int bit_idx = 0; bit_idx < NUM_REQ; bit_idx++) begin
-                    step_cycle(NUM_REQ'(1'b1) << bit_idx, 1'b1, "single_req");
+                    step_cycle(NUM_REQ'(1'b1) << bit_idx, 1'b1, "single_valid");
                     step_cycle('1, 1'b1, "wrap_after_single");
                 end
 
@@ -213,18 +255,22 @@ module tb_round_robin;
                     end
                 end
 
-                // 9. Pseudo-random stress test (deterministic LCG)
+                // 9. Pseudo-random stress test (deterministic LCG) with random i_data
                 prng = 64'h9E37_79B9_7F4A_7C15 ^ 64'(NUM_REQ);
                 for (int c = 0; c < 400; c++) begin
-                    prng     = prng * 64'd6364136223846793005 + 64'd1442695040888963407;
-                    rand_req = prng[NUM_REQ-1:0];
-                    rand_en  = prng[63] | prng[62];
-                    if ((c % 23) == 0) begin
-                        rand_req = '0;
-                    end else if ((c % 29) == 0) begin
-                        rand_req = '1;
+                    prng       = prng * 64'd6364136223846793005 + 64'd1442695040888963407;
+                    rand_valid = prng[NUM_REQ-1:0];
+                    rand_en    = prng[63] | prng[62];
+                    for (int i = 0; i < NUM_REQ; i++) begin
+                        prng       = prng * 64'd6364136223846793005 + 64'd1442695040888963407;
+                        data_in[i] = prng[DATA_WIDTH-1:0];
                     end
-                    step_cycle(rand_req, rand_en, "prng");
+                    if ((c % 23) == 0) begin
+                        rand_valid = '0;
+                    end else if ((c % 29) == 0) begin
+                        rand_valid = '1;
+                    end
+                    step_cycle(rand_valid, rand_en, "prng");
                 end
 
                 case_errors[gi] = errors;
