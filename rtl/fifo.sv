@@ -28,26 +28,32 @@ module fifo #(
     logic [COUNT_WIDTH-1:0] count;
     logic [COUNT_WIDTH-1:0] count_next;
 
+    logic wr_en;
+    logic rd_en;
+
+    assign wr_en = i_wvalid & o_wready;
+    assign rd_en = i_rready & o_rvalid;
+
     assign count_next =
-        count + COUNT_WIDTH'(i_wvalid) - COUNT_WIDTH'(i_rready & o_rvalid);
+        count + COUNT_WIDTH'(wr_en) - COUNT_WIDTH'(rd_en);
     `DFFR(count, count_next, 1'b1, i_clk, i_rst_n)
 
     assign wr_ptr_next =
         (wr_ptr == PTR_WIDTH'(DEPTH - 1)) ? '0 : wr_ptr + PTR_WIDTH'(1);
-    `DFFR(wr_ptr, wr_ptr_next, (i_wvalid & o_wready), i_clk, i_rst_n)
+    `DFFR(wr_ptr, wr_ptr_next, wr_en, i_clk, i_rst_n)
 
     generate
         for (gi = 0; gi < DEPTH; gi = gi + 1) begin : gen_mem
-            `DFFR(mem[gi], (wr_ptr == gi) ? i_wdata : mem[gi], (wr_ptr == gi) & i_wvalid, i_clk, i_rst_n)
+            `DFFR(mem[gi], i_wdata, (wr_ptr == PTR_WIDTH'(gi)) & wr_en, i_clk, i_rst_n)
         end
     endgenerate
 
     assign o_rdata = mem[rd_ptr];
     assign o_rvalid = count > 0;
-    assign o_wready = (count < DEPTH);
+    assign o_wready = (count < COUNT_WIDTH'(DEPTH));
 
     assign rd_ptr_next =
         (rd_ptr == PTR_WIDTH'(DEPTH - 1)) ? '0 : rd_ptr + PTR_WIDTH'(1);
-    `DFFR(rd_ptr, rd_ptr_next, i_rready & o_rvalid, i_clk, i_rst_n)
+    `DFFR(rd_ptr, rd_ptr_next, rd_en, i_clk, i_rst_n)
 
 endmodule
